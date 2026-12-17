@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dirija em Ponta Porã</title>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{--placa:#14478f;--cartao:#fffdf8;--texto:#222;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--cartao:#1d2430;--texto:#f2f0ea;color-scheme:dark}}
+*{box-sizing:border-box;margin:0}
+[hidden]{display:none!important}
+html,body{height:100%;overflow:hidden;font:500 19px 'Barlow Condensed','Arial Narrow',sans-serif;background:#9fcdea;color:var(--texto)}
+canvas{display:block}
+.hud{position:fixed}
+#placa{top:12px;left:12px;max-width:calc(100% - 200px);background:var(--placa);color:#fff;border:3px solid #fff;border-radius:8px;padding:4px 16px;font-size:26px;font-weight:700}
+#mapa{top:12px;right:12px;width:160px;height:160px;border-radius:50%;border:3px solid #fff;background:#d9d4c2}
+#vel{left:12px;bottom:28px;font-size:44px;font-weight:700;color:#fff;text-shadow:0 2px 6px #000}
+#acoes{right:12px;bottom:28px;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;max-width:calc(100% - 120px)}
+button,.btn{font:700 19px 'Barlow Condensed','Arial Narrow',sans-serif;background:var(--placa);color:#fff;border:2px solid #fff;border-radius:6px;padding:8px 14px;cursor:pointer;text-align:center}
+button:disabled{opacity:.5}
+button:focus-visible,.btn:focus-within{outline:3px solid #ffcf33}
+#menu{inset:0;display:grid;place-items:center;background:#0006;padding:16px;z-index:5}
+#cartao{background:var(--cartao);border-radius:10px;padding:22px;max-width:440px;max-height:100%;overflow:auto;display:grid;gap:10px}
+h1{font-size:38px;line-height:1}
+#arq,#som,#bSom input{position:absolute;opacity:0;width:1px;height:1px}
+#rua{top:184px;right:12px;width:160px;border:3px solid #fff;border-radius:8px;background:#000;color:#fff;font-size:13px;text-align:center}
+#rua img{display:block;width:100%;border-radius:5px 5px 0 0}
+#barra{height:18px;border:2px solid var(--placa);border-radius:9px;overflow:hidden}
+#cheio{display:block;height:100%;width:0;transition:width .3s;background:repeating-linear-gradient(45deg,#14478f 0 10px,#2f6fc4 10px 20px);background-size:28px 28px;animation:anda .8s linear infinite}
+@keyframes anda{to{background-position:28px 0}}
+#pct{font-size:44px;font-weight:700;text-align:center;line-height:1}
+#bJogar{font-size:30px;padding:14px}
+input[type=password]{font:inherit;padding:6px;width:100%}
+#toque{left:12px;right:12px;bottom:140px;display:none;justify-content:space-between;pointer-events:none}
+#toque button{pointer-events:auto;width:64px;height:64px;margin:0 4px;touch-action:none;user-select:none}
+@media (pointer:coarse){#toque{display:flex}}
+#cred{left:50%;transform:translateX(-50%);bottom:4px;font-size:13px;background:#000a;color:#fff;padding:0 8px;white-space:nowrap}
+</style>
+</head>
+<body>
+<div class="hud" id="placa">Ponta Porã</div>
+<canvas class="hud" id="mapa" width="320" height="320"></canvas>
+<div class="hud" id="vel">0 km/h</div>
+<div class="hud" id="rua" hidden><img id="ruaImg" alt="Foto da rua mais próxima"><span id="ruaTxt"></span></div>
+<div class="hud" id="acoes"><label class="btn" id="bSom">🎵 Escolher música<input type="file" id="som" accept="audio/*,video/*"></label><button id="bPlay" hidden>▶ Tocar</button><button id="bFoto">Street View (F)</button><button id="bMenu">Menu</button></div>
+<div class="hud" id="toque"><div><button data-k="a">◀</button><button data-k="d">▶</button></div><div><button data-k="s">▼</button><button data-k="w">▲</button></div></div>
+<div class="hud" id="cred">Ruas © OpenStreetMap · Satélite © Esri, Maxar, Earthstar Geographics</div>
+<div class="hud" id="menu"><div id="cartao">
+  <h1>Dirija em Ponta Porã</h1>
+  <p id="status">Preparando…</p>
+  <div id="barra"><i id="cheio"></i></div>
+  <div id="pct">0%</div>
+  <button id="bJogar" disabled>Aguarde…</button>
+  <button id="bDeNovo" hidden>Tentar de novo</button>
+  <details><summary>Mais opções</summary>
+  <label class="btn">Abrir arquivo de mapa<input type="file" id="arq" accept=".json,.geojson"></label>
+  <button id="bSalvar" hidden>Salvar o mapa no aparelho</button>
+  <p>Setas ou WASD dirigem. R volta para a rua. F abre o Street View.</p>
+  <p>Fotos de rua: cole um token gratuito do Mapillary. Só aparecem onde alguém já fotografou.</p>
+  <input type="password" id="token" placeholder="MLY|..." autocomplete="off"></details>
+</div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const LAT0=-22.5358,LON0=-55.7258,KZ=110540,KX=111320*Math.cos(LAT0*Math.PI/180);
+const paraXZ=([lat,lon])=>[(lon-LON0)*KX,-(lat-LAT0)*KZ];
+const AREAS={centro:'-22.550,-55.740,-22.522,-55.710',cidade:'-22.59,-55.78,-22.47,-55.66'};
+const SERVIDORES=['https://overpass.private.coffee/api/interpreter','https://ovp.dresel.systems/api-sa/interpreter','https://maps.vk.com/osm/tools/overpass/api/interpreter','https://overpass-api.de/api/interpreter'];
+const LARGURA={motorway:14,trunk:14,primary:12,secondary:11,tertiary:9,residential:8,unclassified:8,living_street:7,service:4.5,track:4};
+const cor=h=>new THREE.Color(h);
+const PAREDES=[0xf1e7d3,0xe8b88a,0xd9786a,0x9fc2c9,0xe5d27e,0xb9cfa4,0xffffff].map(cor);
+const ASFALTO=cor(0x45474d),FAIXA=cor(0xf2c230),CALCADA=cor(0xaaa59a),TERRA=cor(0xa4553a);
+
+const cena=new THREE.Scene();
+cena.background=cor(0x9fcdea);
+cena.fog=new THREE.Fog(0x9fcdea,250,750);
+const cam=new THREE.PerspectiveCamera(65,1,1,1500),alvo=new THREE.Vector3();
+const render=new THREE.WebGLRenderer({antialias:true});
+render.setPixelRatio(Math.min(devicePixelRatio,1.5));
+document.body.prepend(render.domElement);
+const ajusta=()=>{render.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()};
+addEventListener('resize',ajusta);ajusta();
+cena.add(new THREE.HemisphereLight(0xffffff,0x8a6a50,.75));
+const sol=new THREE.DirectionalLight(0xfff1d6,.5);sol.position.set(1,2,.6);cena.add(sol);
+// Foto de satélite: um mosaico 8x8 ao redor do carro, usado no chão e nos telhados
+const Z=18,N=8,mosaico=document.createElement('canvas');mosaico.width=mosaico.height=256*N;
+const pincel=mosaico.getContext('2d');
+const textura=new THREE.CanvasTexture(mosaico);
+textura.anisotropy=render.capabilities.getMaxAnisotropy();
+const org={value:new THREE.Vector2()},lado={value:new THREE.Vector2(1,1)};
+function materialFoto(reserva){
+  return new THREE.ShaderMaterial({fog:true,side:THREE.DoubleSide,
+    uniforms:{...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),mapa:{value:textura},org,lado,reserva:{value:cor(reserva)}},
+    vertexShader:`varying vec3 pm;
+      #include <fog_pars_vertex>
+      void main(){vec4 w=modelMatrix*vec4(position,1.);pm=w.xyz;vec4 mvPosition=viewMatrix*w;gl_Position=projectionMatrix*mvPosition;
+      #include <fog_vertex>
+      }`,
+    fragmentShader:`uniform sampler2D mapa;uniform vec2 org,lado;uniform vec3 reserva;varying vec3 pm;
+      #include <fog_pars_fragment>
+      void main(){vec2 u=(pm.xz-org)/lado;vec3 c=reserva;
+      if(u.x>0.&&u.x<1.&&u.y>0.&&u.y<1.){vec2 q=vec2(u.x,1.-u.y);float d=1./2048.;vec4 t=texture2D(mapa,q);
+      vec3 m=(texture2D(mapa,q+vec2(d,0.)).rgb+texture2D(mapa,q-vec2(d,0.)).rgb+texture2D(mapa,q+vec2(0.,d)).rgb+texture2D(mapa,q-vec2(0.,d)).rgb)*.25;
+      vec3 n=clamp(t.rgb+(t.rgb-m)*1.2,0.,1.);n=clamp((n-.5)*1.08+.5,0.,1.);c=mix(reserva,n,t.a);}
+      gl_FragColor=vec4(c,1.);
+      #include <fog_fragment>
+      }`});
+}
+const chao=new THREE.Mesh(new THREE.PlaneGeometry(40000,40000),materialFoto(0x8f8a6a));
+chao.rotation.x=-Math.PI/2;cena.add(chao);
+const telhado=materialFoto(0xb5532f);
+const imagens=new Map();
+let centro='',temFoto=false,falhas=0;
+const tileX=lon=>(lon+180)/360*2**Z;
+const tileY=lat=>(1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2*2**Z;
+const cantoXZ=(i,j)=>paraXZ([Math.atan(Math.sinh(Math.PI*(1-2*j/2**Z)))*180/Math.PI,i/2**Z*360-180]);
+function desenhar(img,i,j,i0,j0){
+  if(img.ok&&i>=i0&&i<i0+N&&j>=j0&&j<j0+N){pincel.drawImage(img,(i-i0)*256,(j-j0)*256,256,256);textura.needsUpdate=true}
+}
+function atualizaFoto(){
+  const i0=Math.floor(tileX(LON0+x/KX))-N/2,j0=Math.floor(tileY(LAT0-z/KZ))-N/2;
+  if(centro===i0+','+j0)return;
+  centro=i0+','+j0;
+  const A=cantoXZ(i0,j0),B=cantoXZ(i0+N,j0+N);
+  org.value.set(...A);lado.value.set(B[0]-A[0],B[1]-A[1]);
+  pincel.clearRect(0,0,mosaico.width,mosaico.height);textura.needsUpdate=true;
+  for(let i=i0;i<i0+N;i++)for(let j=j0;j<j0+N;j++){
+    const k=i+','+j;let img=imagens.get(k);
+    if(img){desenhar(img,i,j,i0,j0);continue}
+    img=new Image();img.crossOrigin='anonymous';imagens.set(k,img);
+    img.onload=()=>{
+      img.ok=true;
+      temFoto=true;
+      const [a,b]=centro.split(',').map(Number);desenhar(img,i,j,a,b);
+    };
+    img.onerror=()=>{
+      imagens.delete(k);
+      if(!temFoto&&++falhas===8)$('status').textContent='As fotos de satélite não carregaram. Confira a internet e abra o jogo no navegador (Chrome ou Safari).';
+    };
+    img.src=`https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${Z}/${j}/${i}?blankTile=false`;
+  }
+  while(imagens.size>200)imagens.delete(imagens.keys().next().value);
+}
+
+const carro=new THREE.Group();
+function peca(w,h,d,c,px,py,pz){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshLambertMaterial({color:c}));m.position.set(px,py,pz);carro.add(m)}
+peca(2,.7,4,0xd62828,0,.85,0);peca(1.7,.65,2,0x223344,0,1.5,.3);
+for(const px of[-1,1]){for(const pz of[-1.35,1.35])peca(.35,.8,.8,0x111111,px,.4,pz);peca(.45,.2,.1,0xfff3b0,px*.6,.95,-2.01)}
+cena.add(carro);
+
+function desenharFachada(){
+  const c=document.createElement('canvas');c.width=256;c.height=192;const g=c.getContext('2d');
+  g.fillStyle='#eee';g.fillRect(0,0,256,192);
+  for(let i=0;i<2500;i++){g.fillStyle=Math.random()<.5?'#0000000d':'#ffffff22';g.fillRect(Math.random()*256,Math.random()*192,2,2)}
+  g.fillStyle='#8d8579';g.fillRect(0,172,256,20);
+  g.fillStyle='#fff';g.fillRect(24,50,92,74);
+  g.fillStyle='#35506b';g.fillRect(30,56,80,62);
+  g.fillStyle='#fff';g.fillRect(68,56,4,62);
+  g.fillStyle='#6b6b6b';for(let y=64;y<118;y+=12)g.fillRect(30,y,80,2);
+  g.fillStyle='#6d4a32';g.fillRect(162,56,54,128);
+  g.fillStyle='#d8c27a';g.fillRect(204,120,5,10);
+  const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;
+  t.anisotropy=render.capabilities.getMaxAnisotropy();return t;
+}
+const fachada=new THREE.MeshLambertMaterial({map:desenharFachada(),vertexColors:true,side:THREE.DoubleSide});
+const T=200,grupo=new THREE.Group(),material=new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide});
+cena.add(grupo);
+let blocos=new Map(),ruas=[],casas=[],bruto=null;
+const chave=(px,pz)=>Math.floor(px/T)+','+Math.floor(pz/T);
+function bloco(k){let b=blocos.get(k);if(!b)blocos.set(k,b={p:[],c:[],w:[],wc:[],uv:[],t:[],casas:[],segs:[]});return b}
+function tri(b,c,...v){for(const q of v){b.p.push(...q);b.c.push(c.r,c.g,c.b)}}
+function faixa(b,x1,z1,x2,z2,l,y,c){
+  const n=Math.hypot(x2-x1,z2-z1)||1,ux=(x2-x1)/n,uz=(z2-z1)/n,px=-uz*l/2,pz=ux*l/2,e=l*.3;
+  x1-=ux*e;z1-=uz*e;x2+=ux*e;z2+=uz*e;
+  const A=[x1+px,y,z1+pz],B=[x1-px,y,z1-pz],C=[x2+px,y,z2+pz],D=[x2-px,y,z2-pz];
+  tri(b,c,A,C,B,B,C,D);
+}
+function montar(){
+  for(const m of grupo.children)m.geometry.dispose();
+  grupo.clear();blocos=new Map();
+  for(const r of ruas){
+    const l=LARGURA[r.tipo];if(!l)continue;
+    const pts=r.pts.map(paraXZ);
+    for(let i=1;i<pts.length;i++){
+      const [ax,az]=pts[i-1],[bx,bz]=pts[i],n=Math.ceil(Math.hypot(bx-ax,bz-az)/60)||1;
+      for(let j=0;j<n;j++){
+        const s=[ax+(bx-ax)*j/n,az+(bz-az)*j/n,ax+(bx-ax)*(j+1)/n,az+(bz-az)*(j+1)/n];
+        const b=bloco(chave((s[0]+s[2])/2,(s[1]+s[3])/2));
+        const terra=r.tipo==='track'||/unpaved|dirt|ground|earth|gravel|sand/.test(r.piso||'');
+        if(!terra&&l>=7)faixa(b,...s,l+3,.04+l/2000,CALCADA);
+        faixa(b,...s,l,.1+l/1000,terra?TERRA:ASFALTO);
+        if(!terra&&l>=9)faixa(b,...s,.3,.18,FAIXA);
+        b.segs.push([...s,r]);
+      }
+    }
+  }
+  casas.forEach((casa,i)=>{
+    const pts=casa.pts.map(paraXZ),fim=pts[pts.length-1];
+    if(pts.length>1&&pts[0][0]===fim[0]&&pts[0][1]===fim[1])pts.pop();
+    if(pts.length<3)return;
+    const h=casa.h||3.2+(i%3)*.4,b=bloco(chave(...pts[0]));
+    const area=pts.reduce((s,p,j)=>{const q=pts[(j+1)%pts.length];return s+(p[0]-pts[0][0])*(q[1]-pts[0][1])-(q[0]-pts[0][0])*(p[1]-pts[0][1])},0);
+    pts.forEach((p,j)=>{
+      const q=pts[(j+1)%pts.length],dx=q[0]-p[0],dz=q[1]-p[1],n=Math.hypot(dx,dz);
+      const c=PAREDES[i%7],r=Math.max(1,Math.round(n/5));
+      for(const [px,py,pz,u,w] of [[p[0],0,p[1],0,0],[q[0],0,q[1],r,0],[p[0],h,p[1],0,1],[p[0],h,p[1],0,1],[q[0],0,q[1],r,0],[q[0],h,q[1],r,1]]){
+        b.w.push(px,py,pz);b.wc.push(c.r,c.g,c.b);b.uv.push(u,w);
+      }
+    });
+    for(const t of THREE.ShapeUtils.triangulateShape(pts.map(p=>new THREE.Vector2(...p)),[]))
+      for(const k of t)b.t.push(pts[k][0],h,pts[k][1]);
+    const xs=pts.map(p=>p[0]),zs=pts.map(p=>p[1]);
+    for(let u=Math.floor(Math.min(...xs)/T);u<=Math.floor(Math.max(...xs)/T);u++)
+      for(let w=Math.floor(Math.min(...zs)/T);w<=Math.floor(Math.max(...zs)/T);w++)bloco(u+','+w).casas.push(pts);
+  });
+  for(const [k,b] of blocos){
+    const [u,w]=k.split(',').map(Number);
+    const malha=(pos,mat,cores,uv)=>{
+      if(!pos.length)return;
+      const g=new THREE.BufferGeometry();
+      g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+      if(cores)g.setAttribute('color',new THREE.Float32BufferAttribute(cores,3));
+      if(uv)g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+      g.computeVertexNormals();
+      const m=new THREE.Mesh(g,mat);
+      m.userData={x:(u+.5)*T,z:(w+.5)*T};
+      grupo.add(m);
+    };
+    malha(b.p,material,b.c);malha(b.w,fachada,b.wc,b.uv);malha(b.t,telhado);
+    b.p=b.c=b.w=b.wc=b.uv=b.t=null;
+  }
+  quadro=0;
+}
+
+let x=0,z=0,a=0,v=0,quadro=0;const teclas={};
+function vaiParaRua(){
+  let melhor=Infinity,s;
+  for(const b of blocos.values())for(const g of b.segs){
+    const d=Math.hypot(g[0]-x,g[1]-z)*(LARGURA[g[4].tipo]<6?3:1);
+    if(d<melhor){melhor=d;s=g}
+  }
+  if(s){x=s[0];z=s[1];a=Math.atan2(s[2]-s[0],s[1]-s[3]);v=0}
+}
+function perto(raio,fazer){
+  const i=Math.floor(x/T),j=Math.floor(z/T);
+  for(let u=i-raio;u<=i+raio;u++)for(let w=j-raio;w<=j+raio;w++)blocos.get(u+','+w)?.segs.forEach(fazer);
+}
+function dentro(px,pz){
+  return blocos.get(chave(px,pz))?.casas.some(p=>{
+    let f=false;
+    for(let i=0,j=p.length-1;i<p.length;j=i++){
+      const [xi,zi]=p[i],[xj,zj]=p[j];
+      if((zi>pz)!==(zj>pz)&&px<(xj-xi)*(pz-zi)/(zj-zi)+xi)f=!f;
+    }
+    return f;
+  });
+}
+function nomeDaRua(){
+  let melhor=15,nome='Fora da rua';
+  perto(1,([x1,z1,x2,z2,r])=>{
+    const dx=x2-x1,dz=z2-z1,t=Math.max(0,Math.min(1,((x-x1)*dx+(z-z1)*dz)/(dx*dx+dz*dz||1))),d=Math.hypot(x-x1-dx*t,z-z1-dz*t);
+    if(d<melhor){melhor=d;nome=r.nome||'Rua sem nome no mapa'}
+  });
+  return nome;
+}
+const mx=$('mapa').getContext('2d');
+function miniMapa(){
+  mx.clearRect(0,0,320,320);mx.strokeStyle='#555';mx.lineWidth=4;mx.beginPath();
+  perto(2,([x1,z1,x2,z2])=>{mx.moveTo(160+(x1-x)*.6,160+(z1-z)*.6);mx.lineTo(160+(x2-x)*.6,160+(z2-z)*.6)});
+  mx.stroke();mx.save();mx.translate(160,160);mx.rotate(a);mx.fillStyle='#d62828';
+  mx.beginPath();mx.moveTo(0,-16);mx.lineTo(11,13);mx.lineTo(-11,13);mx.fill();mx.restore();
+}
+
+function lerDados(d){
+  const r=[],c=[],altura=t=>parseFloat(t.height)||parseFloat(t['building:levels']??t.num_floors)*3||0;
+  const via=(pts,t)=>r.push({pts,tipo:t.highway.replace('_link',''),nome:t.name,piso:t.surface});
+  const inv=l=>l.map(p=>[p[1],p[0]]);
+  if(d.elements)for(const e of d.elements){
+    if(!e.geometry)continue;
+    const t=e.tags||{},pts=e.geometry.map(p=>[p.lat,p.lon]);
+    if(t.highway)via(pts,t);else if(t.building)c.push({pts,h:altura(t)});
+  }
+  else for(const f of d.features||[]){
+    const g=f.geometry,t=f.properties||{};
+    if(!g)continue;
+    if(g.type==='LineString'&&t.highway)via(inv(g.coordinates),t);
+    else if(g.type==='Polygon')c.push({pts:inv(g.coordinates[0]),h:altura(t)});
+    else if(g.type==='MultiPolygon')for(const p of g.coordinates)c.push({pts:inv(p[0]),h:altura(t)});
+  }
+  return [r,c];
+}
+function usar(d){
+  const [r,c]=lerDados(d);
+  if(!r.length&&!c.length)throw new Error('não há ruas nem casas nesses dados');
+  if(r.length)ruas=r;
+  if(c.length)casas=c;
+  montar();x=z=0;vaiParaRua();
+  $('status').textContent=`Carregado: ${ruas.length} trechos de rua e ${casas.length} construções.`+(ruas.length?'':' Agora baixe o mapa para ter as ruas e depois abra este arquivo de novo.');
+}
+const espera=ms=>new Promise(r=>setTimeout(r,ms));
+let pct=0;
+function progresso(p,texto){
+  pct=p;$('cheio').style.width=p+'%';$('pct').textContent=Math.floor(p)+'%';
+  if(texto)$('status').textContent=texto;
+}
+function liberar(){
+  progresso(100,`Cidade pronta: ${ruas.length} trechos de rua e ${casas.length} construções.`);
+  $('bJogar').disabled=false;$('bJogar').textContent='DIRIGIR';
+}
+async function fotos(){
+  progresso(75,'Carregando as fotos de satélite do ponto de partida…');
+  atualizaFoto();
+  const [i0,j0]=centro.split(',').map(Number);
+  for(let t=0;t<150;t++){
+    let faltam=0;
+    for(let i=i0;i<i0+N;i++)for(let j=j0;j<j0+N;j++){const img=imagens.get(i+','+j);if(img&&!img.ok)faltam++}
+    progresso(75+25*(N*N-faltam)/(N*N));
+    if(!faltam)break;
+    await espera(200);
+  }
+}
+async function baixar(area){
+  const q=`[out:json][timeout:180][bbox:${AREAS[area]}];(way[highway];way[building];);out geom;`;
+  for(const servidor of SERVIDORES){
+    const nome=area==='cidade'?'a cidade toda':'o centro';
+    progresso(2,`Baixando ${nome}: ruas e casas…`);
+    // a barra avança devagar enquanto o servidor prepara a resposta
+    const relogio=setInterval(()=>progresso(pct+(60-pct)*.02),300);
+    try{
+      const res=await fetch(servidor+'?data='+encodeURIComponent(q),{signal:AbortSignal.timeout(180000)});
+      if(!res.ok)throw new Error(res.status);
+      const leitor=res.body.getReader(),partes=[];let bytes=0;
+      for(;;){
+        const {done,value}=await leitor.read();if(done)break;
+        partes.push(value);bytes+=value.length;
+        $('status').textContent=`Baixando ${nome}: ${(bytes/1048576).toFixed(1)} MB recebidos`;
+      }
+      const d=JSON.parse(await new Blob(partes).text());
+      if(d.remark||!d.elements?.length)throw new Error(d.remark||'vazio');
+      clearInterval(relogio);
+      progresso(65,'Montando a cidade em 3D…');await espera(100);
+      usar(d);bruto=d;$('bSalvar').hidden=false;
+      return true;
+    }catch(e){clearInterval(relogio);console.warn(servidor,e)}
+  }
+  return false;
+}
+async function carregarTudo(){
+  $('bDeNovo').hidden=true;$('bJogar').disabled=true;$('bJogar').textContent='Aguarde…';
+  if(await baixar('cidade')||await baixar('centro')){await fotos();liberar()}
+  else{progresso(0,'Não consegui baixar o mapa. Confira a internet e tente de novo.');$('bDeNovo').hidden=false}
+}
+function foto(){
+  const rumo=Math.round((a*180/Math.PI%360+360)%360);
+  open(`https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${LAT0-z/KZ},${LON0+x/KX}&heading=${rumo}`,'_blank');
+  for(const k in teclas)teclas[k]=false;
+}
+$('bDeNovo').onclick=carregarTudo;
+$('bJogar').onclick=()=>{$('menu').hidden=true;document.activeElement.blur()};
+
+// Música escolhida no aparelho
+const tocador=new Audio();tocador.loop=true;
+const rotulo=()=>{$('bPlay').textContent=tocador.paused?'▶ Tocar':'⏸ Pausar'};
+tocador.onplay=tocador.onpause=rotulo;
+tocador.onerror=()=>{$('bPlay').hidden=false;$('bPlay').textContent='Arquivo não toca'};
+$('som').onchange=e=>{
+  const f=e.target.files[0];if(!f)return;
+  if(tocador.src)URL.revokeObjectURL(tocador.src);
+  tocador.src=URL.createObjectURL(f);$('bPlay').hidden=false;
+  tocador.play().catch(rotulo);e.target.value='';e.target.blur();
+};
+$('bPlay').onclick=e=>{e.currentTarget.blur();tocador.paused?tocador.play().catch(rotulo):tocador.pause()};
+
+// Fotos de rua do Mapillary (opcional, com token do próprio jogador)
+let ultima=null,buscando=false;
+try{$('token').value=localStorage.getItem('mly')||''}catch{}
+$('token').onchange=()=>{try{localStorage.setItem('mly',$('token').value.trim())}catch{}ultima=null};
+setInterval(async()=>{
+  const t=$('token').value.trim();
+  if(!t||buscando||!$('menu').hidden||(ultima&&Math.hypot(x-ultima[0],z-ultima[1])<25))return;
+  buscando=true;ultima=[x,z];
+  const lat=LAT0-z/KZ,lon=LON0+x/KX,d=.0006;
+  try{
+    const res=await fetch(`https://graph.mapillary.com/images?access_token=${encodeURIComponent(t)}&fields=thumb_1024_url,computed_geometry,geometry,captured_at&limit=50&bbox=${lon-d},${lat-d},${lon+d},${lat+d}`,{signal:AbortSignal.timeout(15000)});
+    if(!res.ok)throw new Error(res.status);
+    const dist=f=>{const g=(f.computed_geometry||f.geometry).coordinates;return Math.hypot((g[0]-lon)*KX,(g[1]-lat)*KZ)};
+    const f=(await res.json()).data.sort((p,q)=>dist(p)-dist(q))[0];
+    $('rua').hidden=false;$('ruaImg').hidden=!f;
+    if(f){$('ruaImg').src=f.thumb_1024_url;$('ruaTxt').textContent=`Mapillary, ${new Date(f.captured_at).getFullYear()} (CC BY-SA)`}
+    else $('ruaTxt').textContent='Sem foto de rua aqui';
+  }catch{$('rua').hidden=false;$('ruaImg').hidden=true;$('ruaTxt').textContent='Mapillary não respondeu. Confira o token.'}
+  buscando=false;
+},2000);
+$('bMenu').onclick=()=>{$('menu').hidden=false};
+$('bFoto').onclick=e=>{e.currentTarget.blur();foto()};
+$('bSalvar').onclick=()=>{
+  const l=document.createElement('a');
+  l.href=URL.createObjectURL(new Blob([JSON.stringify(bruto)],{type:'application/json'}));
+  l.download='ponta-pora-mapa.json';l.click();
+};
+$('arq').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  $('status').textContent='Abrindo o arquivo…';
+  try{usar(JSON.parse(await f.text()));await fotos();liberar()}
+  catch(err){$('status').textContent=`Não consegui abrir (${err.message}). Use um arquivo .json ou .geojson de mapa.`}
+  e.target.value='';
+};
+const CONTROLES={ArrowUp:'w',ArrowDown:'s',ArrowLeft:'a',ArrowRight:'d',KeyW:'w',KeyS:'s',KeyA:'a',KeyD:'d'};
+addEventListener('keydown',e=>{
+  const k=CONTROLES[e.code];
+  if(k){teclas[k]=true;e.preventDefault()}
+  if(!$('menu').hidden||e.repeat)return;
+  if(e.code==='KeyF')foto();
+  if(e.code==='KeyR')vaiParaRua();
+});
+addEventListener('keyup',e=>{const k=CONTROLES[e.code];if(k)teclas[k]=false});
+addEventListener('blur',()=>{for(const k in teclas)teclas[k]=false});
+for(const b of document.querySelectorAll('#toque button')){
+  b.onpointerdown=e=>{b.setPointerCapture(e.pointerId);teclas[b.dataset.k]=true};
+  b.onpointerup=b.onpointercancel=()=>{teclas[b.dataset.k]=false};
+}
+
+let antes=performance.now();
+function loop(agora){
+  requestAnimationFrame(loop);
+  const dt=Math.max(0,Math.min((agora-antes)/1000,.05));antes=agora;
+  if($('menu').hidden){
+    const acel=(teclas.w?1:0)-(teclas.s?1:0),vira=(teclas.d?1:0)-(teclas.a?1:0);
+    v+=acel*(acel*v<0?28:11)*dt;
+    v-=v*(acel?.25:1.1)*dt;
+    v=Math.max(-8,Math.min(28,v));
+    a+=vira*dt*1.9*Math.max(-1,Math.min(1,v/7))*(1-Math.abs(v)/70);
+    const nx=x+Math.sin(a)*v*dt,nz=z-Math.cos(a)*v*dt,f=v<0?-2:2;
+    if(dentro(nx+Math.sin(a)*f,nz-Math.cos(a)*f)&&!dentro(x,z))v*=-.3;
+    else{x=nx;z=nz}
+  }
+  carro.position.set(x,0,z);carro.rotation.y=-a;
+  cam.position.lerp(alvo.set(x-Math.sin(a)*12,6,z+Math.cos(a)*12),1-Math.pow(.01,dt));
+  cam.lookAt(x,1.5,z);
+  if(quadro++%12===0){
+    for(const m of grupo.children)m.visible=Math.hypot(m.userData.x-x,m.userData.z-z)<900;
+    $('placa').textContent=nomeDaRua();
+    miniMapa();
+    atualizaFoto();
+  }
+  $('vel').textContent=Math.round(Math.abs(v)*3.6)+' km/h';
+  render.render(cena,cam);
+}
+requestAnimationFrame(loop);
+carregarTudo();
+</script>
+</body>
+</html>
